@@ -1,0 +1,14 @@
+future
+numpy<2.0
+pandas
+prometheus_client
+redis
+scipy
+statsmodels
+tensorboard
+torchvision
+transformers==4.40.2
+librosa
+matplotlib
+python-levenshtein
+opencv-python-headless

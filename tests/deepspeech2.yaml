@@ -1,0 +1,57 @@
+apiVersion: adaptdl.petuum.com/v1
+kind: AdaptDLJob
+metadata:
+  generateName: deepspeech2-
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      hostIPC: true
+      containers:
+      - name: main
+        image: flexshare_train:latest
+        imagePullPolicy: Never
+        command:
+        - sh
+        - -c
+        - cd /root/examples/deepspeech2 && python train.py --cuda --train-manifest=/mnt/deepspeech2_data/voxforge_cmu_us_american_train_manifest_part1.csv --val-manifest=/mnt/deepspeech2_data/voxforge_cmu_us_american_train_manifest_part2.csv --max-norm=1 --batch-size=20 --lr=0.12 --learning-anneal=1.02 --momentum=0.95 --epochs=80
+        env:
+        - name: PYTHONUNBUFFERED
+          value: "true"
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        resources:
+          limits:
+            example.com/gpu0: 1
+          requests:
+            example.com/gpu0: 1
+        volumeMounts:
+        - name: data
+          mountPath: /mnt
+          readOnly: true
+        - name: examples 
+          mountPath: /root/examples
+        - name: gpucolo-shm
+          mountPath: /tmp/gpucolo_shm
+        securityContext:
+          runAsUser: 0
+          capabilities:
+            add:
+              - SYS_ADMIN
+              - IPC_LOCK
+      volumes:
+      - name: data
+        hostPath:
+          path: /mnt
+          type: Directory
+      - name: examples
+        hostPath:
+          path: /root/flexshare_examples
+          type: Directory
+      - name: gpucolo-shm
+        hostPath:
+          path: /tmp/gpucolo_shm
+          type: DirectoryOrCreate
+

@@ -1,0 +1,466 @@
+---
+# Namespace (可选，如果你想部署到特定命名空间)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: flexshare
+
+---
+# ServiceAccount
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flexshare
+  namespace: flexshare
+automountServiceAccountToken: true
+
+---
+# ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flexshare
+rules:
+- apiGroups:
+  - batch
+  resources:
+  - cronjobs
+  - jobs
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - adaptdl.petuum.com
+  resources:
+  - adaptdljobs
+  - adaptdljobs/status
+  - inferencejobs
+  - inferencejobs/status
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - list
+  - patch
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - podtemplates
+  - services
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - watch
+  - delete
+  - create
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - create
+  - get
+
+---
+# ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flexshare
+subjects:
+- kind: ServiceAccount
+  namespace: flexshare
+  name: flexshare
+  apiGroup: ""
+roleRef:
+  kind: ClusterRole
+  name: flexshare
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# CRD - AdaptDLJob
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: adaptdljobs.adaptdl.petuum.com
+spec:
+  group: adaptdl.petuum.com
+  scope: Namespaced
+  names:
+    plural: adaptdljobs
+    singular: adaptdljob
+    kind: AdaptDLJob
+    shortNames:
+    - adljob
+    - adljobs
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        required: ["spec"]
+        properties:
+          metadata:
+            type: object
+            properties:
+              name:
+                type: string
+                maxLength: 63
+          spec:
+            type: object
+            required: ["template"]
+            properties:
+              maxReplicas:
+                type: integer
+                minimum: 1
+              minReplicas:
+                type: integer
+                minimum: 0
+              preemptible:
+                type: boolean
+              template:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: Ready
+      type: integer
+      jsonPath: .status.readyReplicas
+    - name: Replicas
+      type: string
+      jsonPath: .status.replicas
+    - name: Restarts
+      type: integer
+      jsonPath: .status.group
+    - name: Status
+      type: string
+      jsonPath: .status.phase
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+
+---
+# CRD - InferenceJob
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: inferencejobs.adaptdl.petuum.com
+spec:
+  group: adaptdl.petuum.com
+  scope: Namespaced
+  names:
+    plural: inferencejobs
+    singular: inferencejob
+    kind: InferenceJob
+    shortNames:
+    - infjob
+    - infjobs
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        required: ["spec"]
+        properties:
+          metadata:
+            type: object
+            properties:
+              name:
+                type: string
+                maxLength: 63
+          spec:
+            type: object
+            required: ["template"]
+            properties:
+              template:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: Status
+      type: string
+      jsonPath: .status.phase
+    - name: GPU
+      type: string
+      jsonPath: .status.gpuAllocation
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+
+---
+# ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flexshare-config
+  namespace: flexshare
+data:
+  FLEXSHARE_SUPERVISOR_URL: http://flexshare-supervisor.flexshare.svc.cluster.local:8080
+  FLEXSHARE_STORAGE_SUBPATH: flexshare
+  # 修改为你自己的镜像
+  FLEXSHARE_IMAGE: flexshare_sched:latest
+  FLEXSHARE_SCHED_DEPLOYMENT: flexshare_sched
+  FLEXSHARE_SCHED_VERSION: v0.1.0
+  MPS_SERVICE_PORT: "8090"
+  SCHEDULING_INTERVAL: "100"
+  MONITOR_INTERVAL: "30"
+
+
+  # 默认资源请求，防止调度器将过多 job 调度到单个节点
+  FLEXSHARE_JOB_DEFAULT_RESOURCES: '{"requests":{"cpu":"1.0","memory":"1Gi"}}'
+
+---
+# Supervisor Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: flexshare-supervisor
+  namespace: flexshare
+  labels:
+    app: flexshare-sched
+spec:
+  ports:
+    - port: 8080
+      targetPort: 8080
+      protocol: TCP
+      name: http
+  selector:
+    app: flexshare-sched
+
+---
+# Metrics Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: flexshare-sched
+  namespace: flexshare
+  labels:
+    app: flexshare-sched
+spec:
+  type: ClusterIP
+  ports:
+    - port: 9091
+      targetPort: 9091
+      protocol: TCP
+      name: http
+  selector:
+    app: flexshare-sched
+
+---
+# Scheduler Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flexshare-sched
+  namespace: flexshare
+  labels:
+    app: flexshare-sched
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: flexshare-sched
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: flexshare-sched
+    spec:
+      shareProcessNamespace: true
+      serviceAccountName: flexshare
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+            - matchExpressions:
+              - key: node-role.kubernetes.io/master
+                operator: Exists
+      tolerations:
+      - key: node-role.kubernetes.io/master
+        operator: Exists
+        effect: NoSchedule
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      containers:
+      - name: sched
+        # 修改为你自己的镜像
+        image: flexshare_sched:latest
+        args: ["python", "-m", "flexshare_sched"]
+        envFrom:
+        - configMapRef:
+            name: flexshare-config
+        ports:
+        - name: metrics
+          containerPort: 9091
+          protocol: TCP
+        imagePullPolicy: Never
+        volumeMounts:
+        - name: csv-storage
+          mountPath: /tmp/csv-storage
+      # - name: allocator
+      #   # 修改为你自己的镜像
+      #   image: flexshare_sched:latest
+      #   args: ["python", "-m", "flexshare_sched.allocator"]
+      #   envFrom:
+      #   - configMapRef:
+      #       name: flexshare-config
+      #   imagePullPolicy: Never
+      #   resources:
+      #     requests:
+      #       memory: 1Gi
+      #       cpu: 1
+      - name: supervisor
+        # 修改为你自己的镜像
+        image: flexshare_sched:latest
+        args: ["python", "-m", "flexshare_sched.supervisor"]
+        envFrom:
+        - configMapRef:
+            name: flexshare-config
+        ports:
+        - name: supervisor
+          containerPort: 8080
+          protocol: TCP
+        imagePullPolicy: Never
+      volumes:
+        - name: csv-storage
+          hostPath:
+            path: /tmp/csv-storage
+            type: DirectoryOrCreate
+
+---
+# MPS Info Service DaemonSet
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mps-info-service
+  namespace: flexshare
+  labels:
+    app: mps-info-service
+spec:
+  selector:
+    matchLabels:
+      app: mps-info-service
+  template:
+    metadata:
+      labels:
+        app: mps-info-service
+    spec:
+      nodeSelector:
+        gpu: "true"
+      hostNetwork: true
+      containers:
+        - name: mps-service
+          image: flexshare-mps-service:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8090
+              hostPort: 8090
+              name: http
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: GPU_COUNT
+              value: "2"  # 根据实际 GPU 数量修改
+            - name: LATENCY_SLO 
+              value: "0.055"  # 根据实际需求修改
+          volumeMounts:
+            - name: gpucolo-shm
+              mountPath: /tmp/gpucolo_shm
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: gpucolo-shm
+          hostPath:
+            path: /tmp/gpucolo_shm
+            type: DirectoryOrCreate
+      tolerations:
+        - operator: Exists  # 在所有节点上运行
+
+---
+# GPU Monitor DaemonSet
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gpu-monitor
+  namespace: flexshare
+spec:
+  selector:
+    matchLabels:
+      app: gpu-monitor
+  template:
+    metadata:
+      labels:
+        app: gpu-monitor
+    spec:
+      nodeSelector:
+        gpu: "true"
+      hostNetwork: true
+      # 关键 1：确保使用 NVIDIA Runtime（如果集群配置了 RuntimeClass）
+      # runtimeClassName: nvidia  
+      containers:
+        - name: gpu-monitor
+          image: gpu-monitor:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8091
+              hostPort: 8091
+          # 关键 2：特权模式（允许访问所有设备）
+          securityContext:
+            privileged: true
+          # 关键 3：环境变量指示运行时挂载所有 GPU 和驱动
+          env:
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: "all"           # 让所有 GPU 可见（GPU-0 到 GPU-N）
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: "utility"       # 只需要 nvidia-smi 等工具，不需要 compute/graphics
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          volumeMounts:
+            - name: csv-storage
+              mountPath: /tmp/csv-storage
+      volumes:
+        - name: csv-storage
+          hostPath:
+            path: /tmp/csv-storage
+            type: DirectoryOrCreate
+      tolerations:
+        - operator: Exists
+
+

@@ -1,0 +1,58 @@
+apiVersion: adaptdl.petuum.com/v1
+kind: InferenceJob
+metadata:
+  generateName: resnet-inference-
+  namespace: default
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      hostIPC: true
+      containers:
+        - name: inference
+          image: resnet50-inference:latest
+          imagePullPolicy: IfNotPresent
+          workingDir: /workspace
+          # command : ["sleep","1000"]
+          command: ["python3", "run_inference.py"]
+          args: ["--batch_size", "96", "--model", "resnet50","--batch_num", "2000"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          # 推理任务 MPS 固定 100%
+            - name: CUDA_MPS_ACTIVE_THREAD_PERCENTAGE
+              value: "100"
+          resources:
+            requests:
+              example.com/gpu0: 1
+            limits:
+              example.com/gpu0: 1
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: gpucolo-shm
+              mountPath: /tmp/gpucolo_shm
+            - name: adaptdl-shm
+              mountPath: /dev/shm
+          securityContext:
+            runAsUser: 0
+            capabilities:
+              add:
+                - SYS_ADMIN
+                - IPC_LOCK
+      volumes:
+        - name: workspace
+          hostPath:
+            path: /root/flexshare_examples/inference
+            type: Directory
+        - name: gpucolo-shm
+          hostPath:
+            path: /tmp/gpucolo_shm
+            type: DirectoryOrCreate
+        - name: adaptdl-shm
+          hostPath:
+            path: /dev/shm
+            type: Directory
+    
